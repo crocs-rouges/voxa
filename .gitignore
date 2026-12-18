@@ -1,2 +1,7 @@
 node_modules/
 dist/
+.venv/
+models/
+__pycache__/
+worker.log
+Voxa.lnk

@@ -1,13 +1,45 @@
 const { app, BrowserWindow, Tray, Menu, ipcMain, shell, nativeImage } = require('electron');
-const path = require('path'), fs = require('fs'), os = require('os'), cp = require('child_process');
+const path = require('path'), fs = require('fs'), os = require('os'), cp = require('child_process'), http = require('http');
 if (!app.requestSingleInstanceLock()) { app.quit(); return; }
-let win, tray, quitting = false;
+let win, tray, quitting = false, whisperProc = null, gpuPaused = false;
 const procs = new Map(); let pid = 0;
+
+function postWhisper(endpoint, body = {}) {
+  return new Promise(resolve => {
+    const data = JSON.stringify(body);
+    const req = http.request({ hostname: '127.0.0.1', port: 8787, path: endpoint, method: 'POST', timeout: 2000, headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) } }, res => {
+      res.resume(); res.on('end', () => resolve(true));
+    });
+    req.on('error', () => resolve(false));
+    req.on('timeout', () => { req.destroy(); resolve(false); });
+    req.write(data); req.end();
+  });
+}
+
+function startLocalWhisper() {
+  const py = path.join(__dirname, '.venv', 'Scripts', 'python.exe');
+  const srv = path.join(__dirname, 'local_whisper_server.py');
+  if (!fs.existsSync(py) || !fs.existsSync(srv)) return;
+  whisperProc = cp.spawn(py, [srv], { cwd: __dirname, windowsHide: true });
+  whisperProc.on('exit', () => { whisperProc = null; });
+}
+
+function buildTrayMenu() {
+  return Menu.buildFromTemplate([
+    { label: 'Open Voxa', click: show },
+    { type: 'separator' },
+    { label: 'Libérer VRAM (Décharger Whisper)', click: () => { postWhisper('/unload'); } },
+    { label: 'Mode Jeu (Pause GPU → CPU)', type: 'checkbox', checked: gpuPaused, click: item => { gpuPaused = item.checked; postWhisper('/pause-gpu', { pause: gpuPaused }); } },
+    { type: 'separator' },
+    { label: 'Quit', click: () => { quitting = true; app.quit(); } }
+  ]);
+}
 
 function show() { if (!win) return; win.show(); win.focus(); }
 app.on('second-instance', show);
 
 app.whenReady().then(() => {
+  startLocalWhisper();
   win = new BrowserWindow({
     width: 1040, height: 720, minWidth: 380, minHeight: 560, title: 'Voxa', autoHideMenuBar: true,
     icon: path.join(__dirname, 'tray.png'),
@@ -18,14 +50,15 @@ app.whenReady().then(() => {
   win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); } });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png')));
   tray.setToolTip('Voxa — hold your talk key to dictate');
-  tray.setContextMenu(Menu.buildFromTemplate([
-    { label: 'Open Voxa', click: show },
-    { label: 'Quit', click: () => { quitting = true; app.quit(); } }
-  ]));
+  tray.setContextMenu(buildTrayMenu());
   tray.on('click', show);
 });
 
-app.on('before-quit', () => { quitting = true; for (const p of procs.values()) { try { p.kill(); } catch {} } });
+app.on('before-quit', () => {
+  quitting = true;
+  if (whisperProc) { try { cp.spawnSync('taskkill', ['/PID', String(whisperProc.pid), '/T', '/F'], { windowsHide: true }); } catch {} whisperProc = null; }
+  for (const p of procs.values()) { try { p.kill(); } catch {} }
+});
 app.on('window-all-closed', () => {});
 
 const norm = p => p.replace(/^~/, os.homedir());

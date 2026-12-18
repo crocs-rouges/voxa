@@ -214,8 +214,9 @@ code{font-size:13px;background:var(--plane);padding:2px 6px;border-radius:6px;ov
   <div class="set">
     <h2 style="border:0;margin-top:0;padding-top:0">Speech engine</h2>
     <label class="f">Engine<select id="engine">
+      <option value="local_gpu">Local GPU Whisper (RTX 5080 + Smart VRAM Guard, 0 $)</option>
       <option value="groq">Cloud Whisper via Groq (fast, needs free API key)</option>
-      <option value="local">Local Whisper (private, runs on your PC)</option>
+      <option value="local">Local Whisper CLI (custom command)</option>
       <option value="builtin">Claude built-in dictation (in Claude's window only)</option>
     </select></label>
     <label class="f">Groq API key<small>Free at console.groq.com → API Keys. Stored only in your Voxa folder.</small><input id="groqKey" type="password" autocomplete="off" placeholder="gsk_…"></label>
@@ -225,7 +226,7 @@ code{font-size:13px;background:var(--plane);padding:2px 6px;border-radius:6px;ov
     <label class="f">Talk key<small>Click the box, then press and hold the key you want (or a combo like Ctrl + Alt) and let go. Hold it to talk, release to paste at your cursor. A normal key like [ or F9 won't type while Voxa is running.</small><button type="button" id="keyCap" style="text-align:left"></button></label>
     <label class="f">Microphone<small>Which mic Voxa listens to when you hold the key. Plugged one in? Press Refresh microphones below.</small><select id="micSel"><option value="">System default</option></select></label>
     <div>
-      <label class="tog"><input type="checkbox" id="hands">Hands-free: double-tap the talk key to lock recording on, tap once to stop</label>
+      <label class="tog"><input type="checkbox" id="hands">Appui unique (1 appui = démarrer/verrouiller, 1 appui = arrêter ; maintenir = Push-to-Talk)</label>
       <label class="tog"><input type="checkbox" id="autoPaste">Paste into the active app</label>
       <label class="tog"><input type="checkbox" id="aiClean">AI clean-up with Claude</label>
       <label class="tog"><input type="checkbox" id="notify">Notify when text is pasted</label>
@@ -252,7 +253,7 @@ code{font-size:13px;background:var(--plane);padding:2px 6px;border-radius:6px;ov
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const MODES=[
- {id:'clean',n:'Clean',d:'Removes ums and repeats, fixes punctuation. Keeps your words.',p:'Clean up this dictated text: remove filler words (um, uh, like, you know), false starts and repetitions, fix punctuation, capitalization and obvious mis-hearings. Keep the speaker\'s wording, tone and meaning. If the speaker corrects themselves ("no wait, I mean…"), keep only the correction.'},
+ {id:'clean',n:'Clean',d:'Removes ums and repeats, fixes punctuation. Keeps your words.',p:'Nettoie ce texte dicté à voix haute : supprime les tics de langage (euh, bah, ben, du coup, ok donc, voilà, um, uh, like), les faux départs, les bégaiements et les répétitions. Corrige la ponctuation, les majuscules et les erreurs phonétiques évidentes. RÈGLE CRUCIALE SUR LES AUTO-CORRECTIONS : si le locuteur se reprend, se corrige ou reformule une idée (ex: "pas sur le UI, sur le montage vidéo", "non attends", "enfin non", "plutôt", "je veux dire"), SUPPRIME totalement l\'erreur ou l\'essai abandonné et ne garde QUE la version finale voulue. RÈGLE SUR LES LISTES : si le locuteur énumère 3 éléments ou plus (ex: "le fait de..., le fait que..., aussi le fait de...") ou demande une liste à puces, formate automatiquement en liste à puces Markdown avec "- ".'},
  {id:'email',n:'Email',d:'Polished, friendly and professional, with paragraphs.',p:'Turn this dictated text into a polished, friendly, professional email body. Use short paragraphs. Keep every fact and request. Do not invent a subject, names or a signature that were not said.'},
  {id:'chat',n:'Chat',d:'Short and casual for Slack, Discord or texts.',p:'Turn this dictated text into a short, casual chat message for Slack or a text. Lowercase is fine, no greeting or sign-off, keep it brief and natural.'},
  {id:'prompt',n:'AI prompt',d:'Clear, structured instructions for Claude Code, Cursor or ChatGPT.',p:'Turn this dictated text into a clear, well-structured prompt for an AI coding assistant. Keep every requirement, file name and technical term exactly. Use short paragraphs or a numbered list of steps where it helps. Do not add requirements that were not said.'},
@@ -261,7 +262,7 @@ const MODES=[
  {id:'raw',n:'Raw',d:'Exactly what the engine heard. No AI.',p:''}];
 const isWin=()=>plat==='win32';
 let D=null,sample=null,dict=null,plat='',home='',dir='',full=false,engineOk=false,regKey='';
-let st={cfg:{engine:'groq',groqKey:'',localCmd:'whisper-cli -m "%USERPROFILE%\\whisper\\ggml-base.en.bin" -f "{file}" -nt -np',hotkey:'CmdOrCtrl+Shift+Space',holdKeys:['ControlLeft','AltLeft'],mic:'',mode:'clean',autoPaste:true,aiClean:true,notify:false,custom:'Write like a confident founder: short sentences, no fluff.',wake:'Voxa',lang:'en',hands:true},hist:[],dict:[{from:'claude code',to:'Claude Code'},{from:'n eight n',to:'n8n'},{from:'go high level',to:'GoHighLevel'}],snips:[{trigger:'my booking link',text:'You can grab a time that works for you here: https://cal.com/your-link'}]};
+let st={cfg:{engine:'local_gpu',groqKey:'',localCmd:'whisper-cli -m "%USERPROFILE%\\whisper\\ggml-base.en.bin" -f "{file}" -nt -np',hotkey:'CmdOrCtrl+Shift+Space',holdKeys:['ControlLeft','AltLeft'],mic:'',mode:'clean',autoPaste:true,aiClean:true,notify:false,custom:'Write like a confident founder: short sentences, no fluff.',wake:'Voxa',lang:'fr',hands:true},hist:[],dict:[{from:'claude code',to:'Claude Code'},{from:'n eight n',to:'n8n'},{from:'go high level',to:'GoHighLevel'}],snips:[{trigger:'my booking link',text:'You can grab a time that works for you here: https://cal.com/your-link'}]};
 let phase='idle',t0=0,rec=null,liveTxt='',finals='';
 
 /* ---------- storage ---------- */
@@ -325,10 +326,11 @@ function status(){const c=st.cfg;let ok=false,lbl='';
  if(c.engine==='builtin'){ok=!!dict;lbl=ok?'Claude dictation':'Built-in dictation unavailable here'}
  else if(!D?.fs){ok=false;lbl='Install the desktop app'}
  else if(!full){ok=false;lbl='Needs desktop access'}
+ else if(c.engine==='local_gpu'){ok=true;lbl='Local GPU (VRAM Guard)'}
  else if(c.engine==='groq'){ok=/^[A-Za-z0-9_\-]{20,}$/.test(c.groqKey);lbl=ok?'Groq Whisper':'Add a Groq key'}
  else{ok=!!c.localCmd;lbl='Local Whisper'}
  engineOk=ok;$('#engDot').classList.toggle('on',ok);$('#engLbl').textContent=lbl;
- $('#keyLbl').textContent=watcher?(wReady?'Hold '+st.cfg.holdKeys.map(keyName).join(' + '):'Starting key listener…'):full&&isWin()?'Key listener not running':regKey?'Hotkey '+regKey.replace('CmdOrCtrl',isWin()?'Ctrl':'Cmd'):'';
+ $('#keyLbl').textContent=watcher?(wReady?(st.cfg.hands!==false?'Appui ':'Hold ')+st.cfg.holdKeys.map(keyName).join(' + '):'Starting key listener…'):full&&isWin()?'Key listener not running':regKey?'Hotkey '+regKey.replace('CmdOrCtrl',isWin()?'Ctrl':'Cmd'):'';
  banner()}
 function banner(){const b=$('#banner'),c=st.cfg;let h='';
  if(!D?.fs&&c.engine!=='builtin'){h=`<div class="banner"><p><b>Voxa lives on your desktop.</b> Install it as an app so it can listen from any program and paste where your cursor is. Until then you can try it here with Claude's built-in dictation.</p><button id="bInstall">Install as app</button><button id="bTry" style="background:none;color:inherit">Try it here</button></div>`}
@@ -472,8 +474,8 @@ while($true){
   if($locked){ if($stopNext){ Fin } }
   elseif($on){
    $held=$now-$t0
-   if($Lock -eq '1' -and $held -lt 300 -and ($now-$lastTap) -lt 700){ $locked=$true; $lastTap=-100000 }
-   else { if($held -lt 300){ $lastTap=$now }; Fin }
+   if($Lock -eq '1' -and $held -lt 450){ $locked=$true }
+   else { Fin }
   }
  }
  if($locked -and -not $stopNext -and ($now-$t0) -gt 600000){ Fin }
@@ -528,27 +530,36 @@ $f.Location=New-Object System.Drawing.Point(($wa.Left+[int](($wa.Width-$f.Width)
 $f.Round()
 $n=9;$script:lv=New-Object 'float[]' $n;$script:t=0;$script:mode='idle'
 $f.Add_Paint({ param($s,$e)
- $g=$e.Graphics;$g.SmoothingMode='AntiAlias'
+ $g=$e.Graphics;$g.SmoothingMode='AntiAlias';$g.TextRenderingHint='AntiAlias'
  $yb=New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255,46,147))
  $g.FillEllipse($yb,12,8,26,26)
  $dp=New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(17,17,16),2.6);$dp.StartCap='Round';$dp.EndCap='Round'
  $hs=@(4,8,11,7,3)
  for($i=0;$i -lt 5;$i++){ $x=18+$i*3.5;$g.DrawLine($dp,$x,21-$hs[$i],$x,21+$hs[$i]) }
  $yb.Dispose();$dp.Dispose()
- $col=if($script:mode -eq 'rec'){[System.Drawing.Color]::FromArgb(255,46,147)}else{[System.Drawing.Color]::FromArgb(150,150,145)}
- $pen=New-Object System.Drawing.Pen($col,5);$pen.StartCap='Round';$pen.EndCap='Round'
- for($i=0;$i -lt $n;$i++){ $h=2+$script:lv[$i]*22;$x=58+$i*10;$g.DrawLine($pen,$x,21-$h,$x,21+$h) }
- $pen.Dispose() })
+ if($script:mode -eq 'busy'){
+  $dots='.' * (1 + ([int]($script:t / 10) % 3))
+  $fn=New-Object System.Drawing.Font('Segoe UI',10,[System.Drawing.FontStyle]::Bold)
+  $tb=New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(245,245,243))
+  $g.DrawString(('Thinking'+$dots),$fn,$tb,48,12)
+  $fn.Dispose();$tb.Dispose()
+ } else {
+  $col=[System.Drawing.Color]::FromArgb(255,46,147)
+  $pen=New-Object System.Drawing.Pen($col,5);$pen.StartCap='Round';$pen.EndCap='Round'
+  for($i=0;$i -lt $n;$i++){ $h=2+$script:lv[$i]*22;$x=58+$i*10;$g.DrawLine($pen,$x,21-$h,$x,21+$h) }
+  $pen.Dispose()
+ } })
 $tm=New-Object System.Windows.Forms.Timer;$tm.Interval=33
 $tm.Add_Tick({
  $st='';try{ if([IO.File]::Exists($Flag)){ $st=([IO.File]::ReadAllText($Flag)).Trim() } }catch{}
- if($st -eq 'rec'){
+ if($st -eq 'rec' -or $st -eq 'busy'){
   if($st -eq 'rec' -and $script:mode -ne 'rec'){ [Meter]::Reset() }
   $script:mode=$st;$script:t++
-  if($st -eq 'rec'){ $p=[Meter]::Peak(); if($p -lt 0){ $p=0.05+0.12*[math]::Abs([math]::Sin($script:t*0.35)) }; $v=[math]::Min(1.0,[math]::Sqrt($p)*1.5) }
-  else { $v=0.12+0.1*[math]::Sin($script:t*0.3) }
-  for($i=0;$i -lt $n-1;$i++){ $script:lv[$i]=$script:lv[$i+1] }
-  $script:lv[$n-1]=[float]$v
+  if($st -eq 'rec'){
+   $p=[Meter]::Peak(); if($p -lt 0){ $p=0.05+0.12*[math]::Abs([math]::Sin($script:t*0.35)) }; $v=[math]::Min(1.0,[math]::Sqrt($p)*1.5)
+   for($i=0;$i -lt $n-1;$i++){ $script:lv[$i]=$script:lv[$i+1] }
+   $script:lv[$n-1]=[float]$v
+  }
   if(-not $f.Visible){ $f.Opacity=0; $f.Show() }
   if($f.Opacity -lt 1){ $f.Opacity=[math]::Min(1.0,$f.Opacity+0.34) }
   $f.Invalidate()
@@ -565,9 +576,9 @@ async function startOverlay(){if(!full||!isWin())return;try{if(overlay){const o=
   p.stderr.on('data',c=>log('overlay: '+c));p.on('error',e=>log('overlay error: '+e.message));p.on('exit',c=>{if(overlay===p){overlay=null;log('overlay stopped (code '+c+')')}})}
  catch(e){log('overlay failed: '+e.message)}}
 const VK={ControlLeft:0xA2,ControlRight:0xA3,AltLeft:0xA4,AltRight:0xA5,ShiftLeft:0xA0,ShiftRight:0xA1,MetaLeft:0x5B,MetaRight:0x5C,Space:0x20,CapsLock:0x14,Tab:9,Enter:13,NumpadEnter:13,Backspace:8,Delete:0x2E,Insert:0x2D,Home:0x24,End:0x23,PageUp:0x21,PageDown:0x22,ArrowLeft:0x25,ArrowUp:0x26,ArrowRight:0x27,ArrowDown:0x28,ScrollLock:0x91,Pause:0x13,NumLock:0x90,ContextMenu:0x5D,Semicolon:0xBA,Equal:0xBB,Comma:0xBC,Minus:0xBD,Period:0xBE,Slash:0xBF,Backquote:0xC0,BracketLeft:0xDB,Backslash:0xDC,BracketRight:0xDD,Quote:0xDE,NumpadMultiply:0x6A,NumpadAdd:0x6B,NumpadSubtract:0x6D,NumpadDecimal:0x6E,NumpadDivide:0x6F};
-function vkOf(c){if(VK[c])return VK[c];let m;if(m=/^F(\d+)$/.exec(c))return 0x6F+ +m[1];if(m=/^Key([A-Z])$/.exec(c))return m[1].charCodeAt(0);if(m=/^Digit(\d)$/.exec(c))return 0x30+ +m[1];if(m=/^Numpad(\d)$/.exec(c))return 0x60+ +m[1];return 0}
-const KN={BracketLeft:'[',BracketRight:']',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',Backslash:'\\',Minus:'-',Equal:'=',Backquote:'`'};
-function keyName(c){const m=/^(Control|Alt|Shift|Meta)(Left|Right)$/.exec(c);if(m)return m[2]+' '+(m[1]==='Meta'?'Win':m[1]==='Control'?'Ctrl':m[1]);return KN[c]||c.replace(/^(Key|Digit)/,'')}
+function vkOf(c){if(/^VK:(\d+)$/.test(c))return +RegExp.$1;if(VK[c])return VK[c];let m;if(m=/^F(\d+)$/.exec(c))return 0x6F+ +m[1];if(m=/^Key([A-Z])$/.exec(c))return m[1].charCodeAt(0);if(m=/^Digit(\d)$/.exec(c))return 0x30+ +m[1];if(m=/^Numpad(\d)$/.exec(c))return 0x60+ +m[1];return 0}
+const KN={BracketLeft:'[',BracketRight:']',Semicolon:';',Quote:"'",Comma:',',Period:'.',Slash:'/',Backslash:'\\',Minus:'-',Equal:'=',Backquote:'`','VK:191':':/','VK:190':';.','VK:188':',?','VK:223':'!§','VK:222':'²'};
+function keyName(c){const m=/^(Control|Alt|Shift|Meta)(Left|Right)$/.exec(c);if(m)return m[2]+' '+(m[1]==='Meta'?'Win':m[1]==='Control'?'Ctrl':m[1]);if(KN[c])return KN[c];if(/^VK:(\d+)$/.test(c))return 'Key('+RegExp.$1+')';return c.replace(/^(Key|Digit)/,'')}
 function showKey(){const b=$('#keyCap');if(b)b.textContent=st.cfg.holdKeys.map(keyName).join(' + ')}
 const isModCode=c=>/^(Control|Alt|Shift|Meta)(Left|Right)$/.test(c);
 $('#keyCap').onclick=()=>{const w=watcher;watcher=null;wReady=false;try{w&&w.kill()}catch{}
@@ -576,7 +587,8 @@ $('#keyCap').onclick=()=>{const w=watcher;watcher=null;wReady=false;try{w&&w.kil
   if(ok){const ks=[...down].filter(vkOf).slice(0,3);if(ks.length){st.cfg.holdKeys=ks;save();log('talk key set to '+ks.join(' + '))}else toast("That key can't be used. Try another.")}
   startWatcher();showKey();status()};
  const onD=e=>{e.preventDefault();e.stopPropagation();if(e.repeat)return;if(e.code==='Escape'){down.clear();return end(false)}
-  down.add(e.code);b.textContent=[...down].map(keyName).join(' + ');if(!isModCode(e.code))setTimeout(()=>end(true),120)};
+  const tok=isModCode(e.code)?e.code:(e.keyCode?'VK:'+e.keyCode:e.code);
+  down.add(tok);b.textContent=[...down].map(keyName).join(' + ');if(!isModCode(e.code))setTimeout(()=>end(true),120)};
  const onU=e=>{e.preventDefault();e.stopPropagation();if(down.size&&[...down].every(isModCode))end(true)};
  addEventListener('keydown',onD,true);addEventListener('keyup',onU,true)};
 let watcher=null,holdSkip=false,wReady=false,wErr='';
@@ -623,6 +635,11 @@ function toWav(chunks,rate){const len=chunks.reduce((a,c)=>a+c.length,0),all=new
  new Uint8Array(b,44).set(new Uint8Array(pcm.buffer));return {bytes:new Uint8Array(b),secs:n/16000}}
 const wp=p=>isWin()?p.replace(/\//g,'\\'):p;
 async function transcribe(wav){const c=st.cfg;let f=wav.path;if(!f){f=dir+'/rec.wav';await D.fs.writeFile(f,wav.bytes)}
+ if(c.engine==='local_gpu'){const hint=st.dict.map(d=>d.to).join(', ').slice(0,400);
+  const ctrl=new AbortController();const tm=setTimeout(()=>ctrl.abort(),25000);
+  let res;try{res=await fetch('http://127.0.0.1:8787/transcribe',{method:'POST',signal:ctrl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({file:wp(f),language:c.lang||'fr',prompt:hint})})}finally{clearTimeout(tm)}
+  const j=await res.json();if(!res.ok||!j.ok)throw new Error(j.error||'Local GPU Whisper failed');
+  log('local whisper ('+j.device+', '+j.ms+' ms'+(j.fallback_reason?', '+j.fallback_reason:'')+')');return (j.text||'').trim()}
  if(c.engine==='groq'){const hint=st.dict.map(d=>d.to).join(', ').replace(/[^\w ,.\-]/g,'').slice(0,400);
   const lang=c.lang!=='auto'?` -F "language=${c.lang}"`:'';
   const cmd=`curl -s -S -X POST https://api.groq.com/openai/v1/audio/transcriptions -H "Authorization: Bearer ${c.groqKey}" -F "model=whisper-large-v3-turbo" -F "response_format=text"${lang} -F "prompt=${hint}" -F "file=@${wp(f)}"`;
@@ -648,7 +665,7 @@ async function stop(){const c=st.cfg;phase='busy';ui();
  catch(e){console.error(e);phase='idle';ui();toast('Something went wrong: '+(e.message||e))}}
 
 /* ---------- processing ---------- */
-const FILL=/\b(um+|uh+|erm|uhm|you know|i mean|sort of|kind of)\b[,.]?\s*/gi;
+const FILL=/\b(um+|uh+|erm|uhm|euh+|heu+|bah|ben|du coup|you know|i mean|sort of|kind of)\b[,.]?\s*/gi;
 function applyDict(s){for(const d of st.dict){if(!d.from)continue;s=s.replace(new RegExp('\\b'+d.from.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b','gi'),d.to)}return s}
 function applySnips(s){for(const n of st.snips){if(!n.trigger)continue;const re=new RegExp('\\b'+n.trigger.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')+'\\b[.!]?','gi');s=s.replace(re,n.text)}return s}
 function basic(s){s=s.replace(FILL,'').replace(/\s+([,.!?])/g,'$1').replace(/\s{2,}/g,' ').trim();if(!s)return s;s=s[0].toUpperCase()+s.slice(1);if(!/[.!?]$/.test(s))s+='.';return s}
@@ -660,25 +677,40 @@ async function groqChat(prompt,big){const c=st.cfg,model=big?'openai/gpt-oss-120
  let j;try{j=JSON.parse(r.stdout)}catch{fails[model]=(fails[model]||0)+1;throw new Error('bad reply from Groq')}
  const t=j.choices?.[0]?.message?.content;if(!t){fails[model]=(fails[model]||0)+1;throw new Error(j.error?.message||'empty reply')}
  return t.trim()}
+let lmCache={t:0,model:null};
+async function lmStudioChat(prompt){const now=Date.now();
+ if(!lmCache.model||now-lmCache.t>30000){lmCache.t=now;lmCache.model=null;
+  try{const ctrl=new AbortController();const tm=setTimeout(()=>ctrl.abort(),35000);
+   const r=await fetch('http://127.0.0.1:8787/ensure-llm',{method:'POST',signal:ctrl.signal,headers:{'Content-Type':'application/json'},body:'{}'});clearTimeout(tm);
+   if(r.ok){const j=await r.json();if(j.ok&&j.model)lmCache.model=j.model}}catch{}}
+ if(!lmCache.model)return null;
+const ctrl=new AbortController();const tm=setTimeout(()=>ctrl.abort(),25000);
+ let r;try{r=await fetch('http://127.0.0.1:1234/v1/chat/completions',{method:'POST',signal:ctrl.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({model:lmCache.model,temperature:0.1,max_tokens:1000,reasoning_effort:'low',messages:[{role:'system',content:'Tu es un éditeur de dictée vocale ultra-précis. Règles strictes : 1) Réponds TOUJOURS dans la même langue que le texte dicté. 2) Si le locuteur se reprend, recommence une phrase similaire ou corrige un mot ("enfin", "non attends", "plutôt", "pas X", ou répétition de la même amorce avec un autre sujet), SUPPRIME totalement la version ratée/abandonnée et ne garde QUE la version finale. 3) Si le locuteur énumère 3 points ou plus ou demande une liste à puces, formate avec des tirets "- " (un point par ligne). 4) Supprime les tics oraux ("ok donc", "euh", "voilà", "du coup"). 5) Retourne UNIQUEMENT le texte final, sans aucun commentaire.'},{role:'user',content:'Texte dicté : Ok donc il y a le fait de sortir le chien, le fait de coder le menu, pas le menu, le fait de coder le son, et aussi le fait de lire un livre voilà.'},{role:'assistant',content:'- Sortir le chien.\n- Coder le son.\n- Lire un livre.'},{role:'user',content:prompt}]})})}finally{clearTimeout(tm)}
+ if(!r.ok)throw new Error('LM Studio HTTP '+r.status);
+ const j=await r.json();let t=j.choices?.[0]?.message?.content;
+ if(!t)return null;
+ t=t.replace(/<think>[\s\S]*?<\/think>/gi,'').replace(/<\|thought\|>[\s\S]*?<\|\/thought\|>/gi,'').trim();
+ return t||null}
 async function ai(prompt,big){try{const t=await groqChat(prompt,big);if(t)return t}catch(e){log('fast cleanup failed: '+e.message)}
+ try{const t=await lmStudioChat(prompt);if(t)return t}catch(e){log('lmstudio cleanup failed: '+e.message)}
  if(!sample)return null;try{const r=await sample(prompt,{modelTier:'quick'});return r.text.trim()}catch(e){if(e?.code==='not_granted')sample=null;console.warn(e);return null}}
 async function grabSelection(){if(!full)return '';try{let cmd;
  if(isWin())cmd=`powershell -NoProfile -STA -Command "Set-Clipboard -Value ' ';Add-Type -AssemblyName System.Windows.Forms;[System.Windows.Forms.SendKeys]::SendWait('^c');Start-Sleep -Milliseconds 180;Get-Clipboard -Raw"`;
  else if(plat==='darwin')cmd=`printf ' ' | pbcopy; osascript -e 'tell application "System Events" to keystroke "c" using command down'; sleep 0.2; pbpaste`;
  else cmd=`xdotool key ctrl+c; sleep 0.2; xclip -o -selection clipboard`;
  const r=await D.childProcess.exec(cmd,{timeout:8000});return r.stdout.trim()}catch{return ''}}
-const SMART='Also: if the speaker corrects themselves ("actually", "I mean", "no wait", "scratch that"), keep only the corrected version. If they list things with number or sequence words ("one … two …", "first … second …"), format them as a numbered list with one item per line. Keep the tokens [[NL]] and [[NP]] exactly as written.';
-const NEEDAI=/\b(actually|i mean|no wait|scratch that|rather)\b|\b(one|first)\b.*\b(two|second)\b/i;
+const SMART='Règles obligatoires : 1) Réponds TOUJOURS dans la MÊME langue que le texte dicté (ne traduis jamais sauf demande explicite). 2) Si le locuteur se corrige, se reprend ou dit "pas X, plutôt Y" / "enfin" / "non attends" / "en fait non" / "je veux dire" / "pardon" / "actually" / "no wait", SUPPRIME totalement la partie abandonnée et ne garde QUE la version corrigée. 3) Si le locuteur dicte une liste numérotée ("un… deux…", "premièrement…"), formate en liste numérotée. Si le locuteur énumère 3 éléments ou plus (ex: "le fait de…, le fait que…") ou dit "liste à puces" / "puce" / "tiret", formate en liste à puces Markdown ("- "). 4) Conserve exactement les jetons [[NL]] et [[NP]].';
+const NEEDAI=/\b(actually|i mean|no wait|scratch that|rather|enfin|non attends|en fait|je veux dire|plut[oô]t|pardon|liste|puces?|tiret|pas\s+sur)\b|\b(one|first|un|une|premi[eè]rement)\b.*\b(two|second|deux|deuxi[eè]mement)\b/i;
 function voiceCmds(s){let enter=false;
- s=s.replace(/[\s,.]*\b(press|hit)\s+enter\b[\s.!]*$/i,()=>{enter=true;return ''});
- s=s.replace(/[\s,.]*\bnew\s+paragraph\b[\s,.]*/gi,' [[NP]] ').replace(/[\s,.]*\b(new\s+line|next\s+line)\b[\s,.]*/gi,' [[NL]] ');
+ s=s.replace(/[\s,.]*\b((press|hit)\s+enter|(appuie\s+sur|touche)\s+entr[eé]e)\b[\s.!]*$/i,()=>{enter=true;return ''});
+ s=s.replace(/[\s,.]*\b(new\s+paragraph|nouveau\s+paragraphe)\b[\s,.]*/gi,' [[NP]] ').replace(/[\s,.]*\b(new\s+line|next\s+line|[aà]\s+la\s+ligne|nouvelle\s+ligne|ligne\s+suivante)\b[\s,.]*/gi,' [[NL]] ').replace(/[\s,.]*\b(tiret|nouvelle\s+puce|puce\s+suivante)\b[\s,.]*/gi,' [[NL]]- ');
  return {s:s.trim(),enter}}
-function fixTokens(s){return s.replace(/\s*\[\[NP\]\]\s*/g,'\n\n').replace(/\s*\[\[NL\]\]\s*/g,'\n').replace(/(\n)([a-z])/g,(m,a,b)=>a+b.toUpperCase()).trim()}
+function fixTokens(s){return s.replace(/\s*\[\[NP\]\]\s*/g,'\n\n').replace(/\s*\[\[NL\]\]\s*/g,'\n').replace(/(\n)([a-zà-öø-ÿ])/g,(m,a,b)=>a+b.toUpperCase()).trim()}
 async function finish(raw,secs,t1){const c=st.cfg;let out;const tf=performance.now();let enter=false,trail='';
- const wk=new RegExp('^\\s*(hey|ok|okay)[,]?\\s+'+c.wake.replace(/[^\w]/g,'')+'[,.!]?\\s*','i');
+ const wk=new RegExp('^\\s*(hey|ok|okay|dis|salut)[,]?\\s+'+c.wake.replace(/[^\w]/g,'')+'[,.!]?\\s*','i');
  if(wk.test(raw)){const ins=raw.replace(wk,'');setState('Thinking…');const sel=await grabSelection();
-  out=await ai(sel?`You are a writing assistant inside a dictation app. Apply this spoken instruction to the selected text and return ONLY the rewritten text, nothing else.\nInstruction: ${ins}\nSelected text:\n"""${sel}"""`:`You are a writing assistant inside a dictation app. Do what this spoken instruction asks and return ONLY the text to insert at the cursor, nothing else (no preamble, no quotes).\nInstruction: ${ins}`,true);
-  if(out==null){phase='idle';ui();toast(c.engine==='groq'?'Command Mode could not reach Groq. Check your key and try again.':'Command Mode needs the Groq engine. Pick it in Settings.');return}}
+  out=await ai(sel?`You are a writing assistant inside a dictation app. Apply this spoken instruction to the selected text and return ONLY the rewritten text, nothing else. Keep the same language as the selected text unless asked to translate.\nInstruction: ${ins}\nSelected text:\n"""${sel}"""`:`You are a writing assistant inside a dictation app. Do what this spoken instruction asks and return ONLY the text to insert at the cursor, nothing else (no preamble, no quotes). Respond in the same language as the instruction unless asked to translate.\nInstruction: ${ins}`,true);
+  if(out==null){phase='idle';ui();toast(c.engine==='groq'?'Command Mode could not reach Groq. Check your key and try again.':'Command Mode nécessite LM Studio lancé (port 1234) ou Groq dans Settings.');return}}
  else{const vc=voiceCmds(raw);enter=vc.enter;let s=applySnips(applyDict(vc.s));s=s.replace(/(\[\[N[PL]\]\]\s*)+$/,m=>{trail=m.includes('NP')?'\n\n':'\n';return ''});const m=MODES.find(x=>x.id===c.mode);
   if(c.mode==='raw'||!c.aiClean||(c.mode==='clean'&&words(s)<7&&!NEEDAI.test(s)))out=c.mode==='raw'?s:basic(s);
   else{setState('Polishing…');const instr=c.mode==='custom'?c.custom:m.p;const terms=st.dict.map(d=>d.to).join(', ');
@@ -700,7 +732,7 @@ async function pasteOld(text){try{const f=dir+'/out.txt';await D.fs.writeFile(f,
  const r=await D.childProcess.exec(cmd,{timeout:10000});if(r.code!==0)throw new Error(r.stderr||'paste failed');return true}
  catch(e){toast('Copied to history, but paste failed: '+(e.message||e).slice(0,140));return false}}
 function ui(){const t=$('#talk');t.classList.toggle('rec',phase==='rec');t.classList.toggle('busy',phase==='busy');t.setAttribute('aria-label',phase==='rec'?'Stop dictation':'Start dictation');
- setState(phase==='rec'?'Listening…':phase==='busy'?'Working…':'Ready to listen');if(phase==='rec')$('#live').textContent=st.cfg.engine==='builtin'?'…':'Keep holding while you talk. Let go to paste.';
+ setState(phase==='rec'?'Listening…':phase==='busy'?'Working…':'Ready to listen');if(phase==='rec')$('#live').textContent=st.cfg.engine==='builtin'?'…':(st.cfg.hands!==false?'Enregistrement actif — réappuie pour terminer (ou relâche si tu maintiens).':'Keep holding while you talk. Let go to paste.');
  cancelAnimationFrame(raf);draw();setTray();flag(phase==='rec'?'rec':phase==='busy'?'busy':'idle')}
 $('#talk').onclick=()=>toggle(true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&phase==='rec'&&rec){rec.stop();rec=null;phase='idle';ui();toast('Cancelled.')}});
