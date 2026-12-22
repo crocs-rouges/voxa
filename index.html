@@ -566,6 +566,7 @@ $tm.Add_Tick({
  } else { if($f.Visible){ $f.Hide(); for($i=0;$i -lt $n;$i++){ $script:lv[$i]=0 } }; $script:mode='idle' }
 })
 $tm.Start()
+[Microsoft.Win32.SystemEvents]::add_SessionEnding({ $tm.Stop(); $f.Close(); [System.Windows.Forms.Application]::Exit() })
 [System.Windows.Forms.Application]::Run()
 `;
 let overlay=null;

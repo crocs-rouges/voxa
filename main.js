@@ -35,6 +35,27 @@ function buildTrayMenu() {
   ]);
 }
 
+function killTree(proc) {
+  if (!proc || !proc.pid) return;
+  try {
+    if (process.platform === 'win32') {
+      cp.spawnSync('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true, timeout: 1500 });
+    } else {
+      proc.kill('SIGKILL');
+    }
+  } catch {}
+}
+
+let cleanedUp = false;
+function cleanupChildren() {
+  if (cleanedUp) return;
+  cleanedUp = true;
+  if (whisperProc) { killTree(whisperProc); whisperProc = null; }
+  for (const p of procs.values()) { killTree(p); }
+  procs.clear();
+  if (tray) { try { tray.destroy(); } catch {} tray = null; }
+}
+
 function show() { if (!win) return; win.show(); win.focus(); }
 app.on('second-instance', show);
 
@@ -50,6 +71,12 @@ app.whenReady().then(() => {
   win.setMenu(null);
   win.loadFile(path.join(__dirname, 'index.html'));
   win.on('close', e => { if (!quitting) { e.preventDefault(); win.hide(); } });
+  // Windows shutdown / logoff: allow immediate exit and kill all child processes
+  win.on('session-end', () => {
+    quitting = true;
+    cleanupChildren();
+    app.exit(0);
+  });
   tray = new Tray(nativeImage.createFromPath(path.join(__dirname, 'tray.png')));
   tray.setToolTip('Voxa — hold your talk key to dictate');
   tray.setContextMenu(buildTrayMenu());
@@ -58,9 +85,11 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   quitting = true;
-  if (whisperProc) { try { cp.spawnSync('taskkill', ['/PID', String(whisperProc.pid), '/T', '/F'], { windowsHide: true }); } catch {} whisperProc = null; }
-  for (const p of procs.values()) { try { p.kill(); } catch {} }
+  cleanupChildren();
 });
+app.on('will-quit', cleanupChildren);
+process.on('SIGTERM', () => { quitting = true; cleanupChildren(); app.exit(0); });
+process.on('SIGINT', () => { quitting = true; cleanupChildren(); app.exit(0); });
 app.on('window-all-closed', () => {});
 
 const norm = p => p.replace(/^~/, os.homedir());
